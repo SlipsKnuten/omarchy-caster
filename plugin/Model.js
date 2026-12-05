@@ -76,6 +76,12 @@ function problemsLabel(count) {
   return count > 0 ? "Problems (" + count + ")" : "Problems"
 }
 
+// "Screen 2" when there is more than one screen to tell apart; sources
+// arrive in Hyprland's monitor order.
+function screenNumber(index, count) {
+  return count > 1 ? "Screen " + (index + 1) : ""
+}
+
 function sourceDescription(kind) {
   return kind === "window"
     ? "Only the selected application window is visible on the TV."

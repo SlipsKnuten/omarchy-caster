@@ -343,18 +343,20 @@ Panel {
 
           Column {
             width: parent.width
-            spacing: root.sourceKind === "window" ? Style.spacing.xxs : Style.space(10)
+            spacing: Style.spacing.xxs
 
             Repeater {
               model: root.visibleSources
               CastChoiceRow {
                 required property var modelData
+                required property int index
                 width: parent.width
                 title: modelData.label
-                trailing: root.sourceKind === "window" ? Model.workspaceLabel(modelData.workspace) : ""
-                subtitle: root.sourceKind === "window" ? "" : "Entire display"
-                compact: root.sourceKind === "window"
-                bordered: !compact
+                trailing: root.sourceKind === "window"
+                  ? Model.workspaceLabel(modelData.workspace)
+                  : Model.screenNumber(index, root.visibleSources.length)
+                compact: true
+                bordered: false
                 leadingIcon: root.sourceKind === "window" ? "󰖲" : "󰍹"
                 selected: root.selectedSourceId === modelData.id
                 busy: caster.busy

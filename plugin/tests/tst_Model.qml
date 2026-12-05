@@ -60,6 +60,12 @@ TestCase {
     compare(Model.problemsLabel(3), "Problems (3)")
   }
 
+  function test_screenNumber() {
+    compare(Model.screenNumber(0, 1), "")
+    compare(Model.screenNumber(0, 2), "Screen 1")
+    compare(Model.screenNumber(1, 2), "Screen 2")
+  }
+
   function test_activeStates() {
     verify(Model.isActive("connecting"))
     verify(Model.isActive("negotiating"))

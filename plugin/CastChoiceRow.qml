@@ -7,8 +7,6 @@ CursorSurface {
 
   required property string title
   property string subtitle: ""
-  // Short dim text after the title on the same line (e.g. "Terminal").
-  property string detail: ""
   // Right-aligned location text (e.g. "Workspace 3").
   property string trailing: ""
   // One line instead of title over subtitle, for long lists.
@@ -49,32 +47,15 @@ CursorSurface {
       spacing: Style.spacing.xxs
       anchors.verticalCenter: parent.verticalCenter
 
-      Row {
+      Text {
         width: parent.width
-        spacing: Style.spacing.controlGap
-
-        Text {
-          id: titleText
-          width: Math.min(implicitWidth, parent.width)
-          text: root.title
-          textFormat: Text.PlainText
-          color: root.foreground
-          font.family: Style.font.family
-          font.pixelSize: Style.font.body
-          font.bold: root.selected
-          elide: Text.ElideRight
-        }
-        Text {
-          visible: root.detail !== ""
-          width: Math.max(0, parent.width - titleText.width - parent.spacing)
-          anchors.baseline: titleText.baseline
-          text: root.detail
-          textFormat: Text.PlainText
-          color: Qt.darker(root.foreground, 1.45)
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-          elide: Text.ElideRight
-        }
+        text: root.title
+        textFormat: Text.PlainText
+        color: root.foreground
+        font.family: Style.font.family
+        font.pixelSize: Style.font.body
+        font.bold: root.selected
+        elide: Text.ElideRight
       }
       Text {
         visible: root.subtitle !== ""

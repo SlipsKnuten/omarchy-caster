@@ -85,23 +85,29 @@ fn list_sources(apps: Option<&desktop_entry::DesktopIndex>) -> Result<Vec<Source
 
     let monitors = json_command("hyprctl", &["monitors", "-j"])?;
     let windows = json_command("hyprctl", &["clients", "-j"])?;
-    let mut result = Vec::new();
+    let mut screens = Vec::new();
     for row in monitors.as_array().context("Malformed monitor list")? {
         let name = row["name"]
             .as_str()
             .context("Monitor has no name")?
             .to_owned();
-        result.push(Source {
-            id: format!("screen:{name}"),
-            kind: SourceKind::Screen,
-            label: format!("Screen · {name}"),
-            name,
-            pid: 0,
-            identity: String::new(),
-            app: String::new(),
-            workspace: String::new(),
-        });
+        screens.push((
+            row["id"].as_i64().unwrap_or(i64::MAX),
+            Source {
+                id: format!("screen:{name}"),
+                kind: SourceKind::Screen,
+                label: screen_label(&name, row["model"].as_str().unwrap_or("")),
+                name,
+                pid: 0,
+                identity: String::new(),
+                app: String::new(),
+                workspace: String::new(),
+            },
+        ));
     }
+    // Hyprland's monitor order, so "Screen 2" in the panel is stable.
+    screens.sort_by_key(|(id, _)| *id);
+    let mut result: Vec<Source> = screens.into_iter().map(|(_, source)| source).collect();
     let mut window_rows = Vec::new();
     for row in windows.as_array().context("Malformed window list")? {
         if row["mapped"].as_bool() == Some(false) {
@@ -144,6 +150,36 @@ fn list_sources(apps: Option<&desktop_entry::DesktopIndex>) -> Result<Vec<Source
     });
     result.extend(window_rows.into_iter().map(|(_, source)| source));
     Ok(result)
+}
+
+/// Built-in panels (eDP, LVDS, DSI connectors).
+fn is_builtin_display(connector: &str) -> bool {
+    ["eDP", "LVDS", "DSI"]
+        .iter()
+        .any(|prefix| connector.starts_with(prefix))
+}
+
+/// What a person calls a screen: "Laptop screen", the monitor's model, or
+/// "External screen". Connector names (eDP-1) and hex panel codes (0x41A0)
+/// are identifiers, not names.
+fn screen_label(connector: &str, model: &str) -> String {
+    if is_builtin_display(connector) {
+        return "Laptop screen".into();
+    }
+    let model: String = model
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(60)
+        .collect();
+    let is_code = model
+        .strip_prefix("0x")
+        .is_some_and(|hex| hex.chars().all(|c| c.is_ascii_hexdigit()));
+    if model.is_empty() || is_code {
+        "External screen".into()
+    } else {
+        model
+    }
 }
 
 /// Regular workspaces first by number, then special workspaces (negative ids).
@@ -363,6 +399,16 @@ mod tests {
         number_duplicate_labels(&mut sources);
         let labels: Vec<_> = sources.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(labels, ["Foot (1)", "Foot (2)", "Foot"]);
+    }
+
+    #[test]
+    fn screens_are_named_for_people() {
+        assert_eq!(screen_label("eDP-1", "0x41A0"), "Laptop screen");
+        assert_eq!(screen_label("LVDS-1", ""), "Laptop screen");
+        assert_eq!(screen_label("DP-2", "DELL U2720Q"), "DELL U2720Q");
+        assert_eq!(screen_label("HDMI-A-1", "0x1234"), "External screen");
+        assert_eq!(screen_label("HDMI-A-1", "  "), "External screen");
+        assert_eq!(screen_label("DP-1", "LG\u{7}HDR 4K"), "LGHDR 4K");
     }
 
     #[test]
