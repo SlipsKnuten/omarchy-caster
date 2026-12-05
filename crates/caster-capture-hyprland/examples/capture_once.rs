@@ -6,7 +6,9 @@ fn main() -> Result<()> {
         .nth(1)
         .context("usage: capture_once 0xADDRESS")?;
     let mut capture = WindowCapturer::connect(&address)?;
-    let frame = capture.next_frame()?;
+    let frame = capture
+        .next_frame()?
+        .context("Selected window is unavailable or sharing was revoked")?;
     println!(
         "{}x{} stride={} format={:?} inverted={} timestamp_ns={} bytes={}",
         frame.width,

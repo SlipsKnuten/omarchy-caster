@@ -71,6 +71,22 @@ written atomically with private permissions. The public session state machine
 is `idle -> connecting -> negotiating -> streaming -> stopping -> idle`, with
 `error` as a cleaned-up terminal state. Stop is idempotent.
 
+## Failures and logging
+
+Failures are explained to people, not logged at them. The worker classifies
+each session failure (`Failure` in `src/problems.rs`: the TV ended the cast,
+the window closed, the TV is unreachable, …) at the point that knows the
+cause; the sender reports why its side ended through `fatal` transport
+events, and that reason wins over the knock-on exits it causes. A failure
+becomes one desktop notification and one entry in a 20-item history
+(`caster problems`), shown in the panel only when the user opens Problems.
+Neither carries technical detail.
+
+Technical logs are opt-in (`caster settings --debug-logging on`, or the
+panel's Advanced settings). When off, helper and sender output is discarded
+and the worker writes nothing to disk or the journal. When on, each cast gets
+its own file under `$XDG_STATE_HOME/caster/logs/`, keeping the newest five.
+
 Only receiver and non-sensitive preferences persist. Window identities and
 titles are live data and are never saved as preferences. Media is never written
 to disk.
@@ -87,7 +103,7 @@ media and OS integrations reviewable while the core contract matures.
 
 ## Security and privacy
 
-Window capture is surface-based. Closing or changing the selected source stops
+Window capture is surface-based. The picker describes windows by their desktop entry (`GenericName`, else `Name`) and workspace, never by window title, so titles stay out of status files and logs. Closing or changing the selected source stops
 the session. Application audio uses process identity and ancestry and never
 falls back to system audio. All external programs receive structured argument
 arrays, never interpolated shell text. Cleanup state records enough identity to

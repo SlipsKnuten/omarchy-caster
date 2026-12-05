@@ -16,6 +16,10 @@ pub fn sources() -> Result<Vec<Source>> {
 pub fn validate(selected: &Source) -> Result<()> {
     caster_capture_hyprland::validate_source(selected)
 }
+/// `Ok(false)` only when the source is really gone; see `source_present`.
+pub fn present(selected: &Source) -> Result<bool> {
+    caster_capture_hyprland::source_present(selected)
+}
 pub fn command(source: &Source, q: Quality) -> Result<Command> {
     match source.kind {
         Kind::Window => {
@@ -90,6 +94,7 @@ mod tests {
             pid: 1,
             identity: "1:2".into(),
             app: "app".into(),
+            workspace: String::new(),
         };
         let cmd = command(&source, Quality::default()).unwrap();
         assert_eq!(cmd.get_program(), std::env::current_exe().unwrap());
@@ -119,6 +124,7 @@ mod tests {
             pid: 0,
             identity: String::new(),
             app: String::new(),
+            workspace: String::new(),
         };
         let cmd = command(&source, Quality::default()).unwrap();
         assert_eq!(cmd.get_args().last().unwrap(), "odd;name");

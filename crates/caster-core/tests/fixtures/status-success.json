@@ -11,6 +11,7 @@
     "source_kind": null,
     "audio_detail": "",
     "scheduled_playout": "",
-    "resolved_quality": ""
+    "resolved_quality": "",
+    "problem": null
   }
 }

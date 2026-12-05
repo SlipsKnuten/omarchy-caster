@@ -42,7 +42,7 @@ index 2c43096..89eb602 100644
    // The maximum bitrate. Default value means a reasonable default will be
    // selected.
 diff --git a/cast/standalone_sender/looping_file_cast_agent.cc b/cast/standalone_sender/looping_file_cast_agent.cc
-index 38e222c..0f8d1b0 100644
+index 38e222c..47595d2 100644
 --- a/cast/standalone_sender/looping_file_cast_agent.cc
 +++ b/cast/standalone_sender/looping_file_cast_agent.cc
 @@ -4,12 +4,17 @@
@@ -71,7 +71,7 @@ index 38e222c..0f8d1b0 100644
    const auto policy = connection_settings_->should_include_video
                            ? DeviceMediaPolicy::kIncludesVideo
                            : DeviceMediaPolicy::kAudioOnly;
-@@ -123,6 +129,7 @@ void LoopingFileCastAgent::OnError(SenderSocketFactory* factory,
+@@ -123,16 +129,22 @@ void LoopingFileCastAgent::OnError(SenderSocketFactory* factory,
                                     const IPEndpoint& endpoint,
                                     const Error& error) {
    OSP_LOG_ERROR << "Cast agent received socket factory error: " << error;
@@ -79,7 +79,14 @@ index 38e222c..0f8d1b0 100644
    Shutdown();  // Never connected; nothing to notify.
  }
  
-@@ -133,6 +140,7 @@ void LoopingFileCastAgent::OnClose(CastSocket* cast_socket) {
+ void LoopingFileCastAgent::OnClose(CastSocket* cast_socket) {
+   OSP_VLOG << "Cast agent socket closed.";
++  if (!stop_requested_) {
++    OSP_LOG_INFO << "The Cast Receiver closed the connection.";
++    EmitEvent("fatal", R"("code":"connection_closed")");
++  }
+   Shutdown();  // The socket is already gone; nothing to notify.
+ }
  
  void LoopingFileCastAgent::OnError(CastSocket* socket, const Error& error) {
    OSP_LOG_ERROR << "Cast agent received socket error: " << error;
@@ -87,7 +94,19 @@ index 38e222c..0f8d1b0 100644
    Shutdown();  // The connection is broken; nothing to notify.
  }
  
-@@ -350,8 +358,14 @@ void LoopingFileCastAgent::CreateAndStartSession() {
+@@ -213,6 +225,11 @@ void LoopingFileCastAgent::HandleReceiverStatus(const Json::Value& status) {
+   if (!json::TryParseString(details[kMessageKeyAppId], &running_app_id) ||
+       running_app_id != GetStreamingAppId()) {
+     if (has_launched_) {
++      if (!stop_requested_) {
++        // Not our STOP: the receiver ended it (remote, standby, other app).
++        OSP_LOG_INFO << "The Cast Receiver stopped the Mirroring App.";
++        EmitEvent("fatal", R"("code":"receiver_stopped")");
++      }
+       // The mirroring app is not running and should have already been launched.
+       // The receiver has already told us it's gone (whether because we asked it
+       // to stop, or for some other reason), so there is nothing left to request
+@@ -350,8 +367,14 @@ void LoopingFileCastAgent::CreateAndStartSession() {
                                                        : 0)};
    // Use default display resolution of 1080P.
    video_config.resolutions.emplace_back(Resolution{1920, 1080});
@@ -102,7 +121,7 @@ index 38e222c..0f8d1b0 100644
    Error negotiation_error;
    if (connection_settings_->use_remoting) {
      cast_mode_ = CastMode::kRemoting;
-@@ -372,6 +386,7 @@ void LoopingFileCastAgent::CreateAndStartSession() {
+@@ -372,6 +395,7 @@ void LoopingFileCastAgent::CreateAndStartSession() {
    }
    if (!negotiation_error.ok()) {
      OSP_LOG_ERROR << "Failed to negotiate a session: " << negotiation_error;
@@ -110,7 +129,7 @@ index 38e222c..0f8d1b0 100644
    }
  }
  
-@@ -383,9 +398,20 @@ void LoopingFileCastAgent::OnNegotiated(
+@@ -383,9 +407,20 @@ void LoopingFileCastAgent::OnNegotiated(
        (connection_settings_->should_include_audio &&
         senders.audio_sender == nullptr)) {
      OSP_LOG_ERROR << "Missing required senders, so exiting...";
@@ -131,7 +150,7 @@ index 38e222c..0f8d1b0 100644
    current_negotiation_ =
        std::make_unique<SenderSession::ConfiguredSenders>(std::move(senders));
    if (cast_mode_ == CastMode::kMirroring || is_ready_for_remoting_) {
-@@ -396,6 +422,7 @@ void LoopingFileCastAgent::OnNegotiated(
+@@ -396,6 +431,7 @@ void LoopingFileCastAgent::OnNegotiated(
  void LoopingFileCastAgent::OnError(const SenderSession* session,
                                     const Error& error) {
    OSP_LOG_ERROR << "SenderSession fatal error: " << error;
@@ -139,7 +158,7 @@ index 38e222c..0f8d1b0 100644
    RequestStop();
  }
  
-@@ -439,6 +466,27 @@ void LoopingFileCastAgent::OnStatisticsUpdated(
+@@ -439,6 +475,31 @@ void LoopingFileCastAgent::OnStatisticsUpdated(
    constexpr int kLoggingInterval = 10;
    if ((num_times_on_statistics_updated_called_++ % kLoggingInterval) == 0) {
      OSP_VLOG << __func__ << ": updated_stats=" << updated_stats;
@@ -152,22 +171,26 @@ index 38e222c..0f8d1b0 100644
 +    const double video_latency = updated_stats.video_statistics[latency];
 +    const double audio_latency = updated_stats.audio_statistics[latency];
 +    const double video_fps = updated_stats.video_statistics[fps];
-+    if (std::isfinite(video_latency) && video_latency >= 0.0 &&
-+        std::isfinite(video_fps) && video_fps > 0.0) {
-+      const std::string audio_value =
-+          std::isfinite(audio_latency) && audio_latency >= 0.0
-+              ? std::format("{}", audio_latency)
-+              : "null";
++    // Report health once video is being encoded. End-to-end latency needs
++    // playout events from the receiver, which some receivers (e.g. Google TV)
++    // never send, so a missing latency is reported as null rather than
++    // withholding the event.
++    if (std::isfinite(video_fps) && video_fps > 0.0) {
++      const auto latency_value = [](double value) {
++        return std::isfinite(value) && value >= 0.0 ? std::format("{}", value)
++                                                    : std::string("null");
++      };
 +      EmitEvent(
 +          "health",
 +          std::format(
 +              R"("video_latency_ms":{},"audio_latency_ms":{},"video_fps":{})",
-+              video_latency, audio_value, video_fps));
++              latency_value(video_latency), latency_value(audio_latency),
++              video_fps));
 +    }
    }
    last_reported_statistics_ = std::make_optional<SenderStats>(updated_stats);
  }
-@@ -464,6 +512,33 @@ void LoopingFileCastAgent::StartFileSender() {
+@@ -464,6 +525,33 @@ void LoopingFileCastAgent::StartFileSender() {
    is_ready_for_remoting_ = false;
  }
  

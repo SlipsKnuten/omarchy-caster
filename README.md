@@ -200,8 +200,15 @@ quality and bitrate. It does not persist window titles or identities, never
 starts casting by itself, and never writes media to disk.
 
 Application audio is matched by process identity and ancestry and never falls
-back to the system mix. Logs can contain window titles when debug logging is
-enabled, so redact them before sharing.
+back to the system mix.
+
+When a cast fails, Caster sends one desktop notification saying what happened
+and what to do; recent ones are listed under **Problems** in the panel (or
+`caster problems`). Technical logs are off by default. For a bug report, turn
+on **Debug logging** under Advanced settings (or run
+`caster settings --debug-logging on`), reproduce the problem, and attach the
+newest file from `~/.local/state/caster/logs/`. Only the last five casts are
+kept. Logs can contain window titles, so redact them before sharing.
 
 The plugin runs unsandboxed inside the Omarchy shell, like every shell plugin.
 `caster` itself runs your session's cast worker as a transient systemd user

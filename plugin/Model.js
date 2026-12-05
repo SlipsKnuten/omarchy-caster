@@ -35,9 +35,45 @@ function stageLabel(state) {
   case "negotiating": return "Negotiating"
   case "streaming": return "Casting"
   case "stopping": return "Stopping"
-  case "error": return "Needs attention"
+  // A failed cast is reported by notification and in Problems; the panel
+  // itself is ready for the next cast.
+  case "error": return "Ready to cast"
   default: return "Ready to cast"
   }
+}
+
+// Hyprland workspace name -> where the user will find the window.
+function workspaceLabel(name) {
+  var value = String(name || "")
+  if (value === "") return ""
+  if (value.indexOf("special:") === 0) {
+    var rest = value.slice("special:".length)
+    return rest === "" || rest === "scratchpad" || rest === "special" || rest === "magic"
+        ? "Scratchpad"
+        : "Scratchpad · " + rest
+  }
+  return /^-?[0-9]+$/.test(value) ? "Workspace " + value : value
+}
+
+function pad(value) {
+  return value < 10 ? "0" + value : String(value)
+}
+
+// When a problem happened, relative to `now` (both Date objects):
+// "14:24", "Yesterday 14:24" or "3 Dec 14:24".
+function problemTime(seconds, now) {
+  var when = new Date(Number(seconds || 0) * 1000)
+  var clock = pad(when.getHours()) + ":" + pad(when.getMinutes())
+  var startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  var dayMs = 24 * 60 * 60 * 1000
+  if (when >= startOfToday) return clock
+  if (when >= new Date(startOfToday.getTime() - dayMs)) return "Yesterday " + clock
+  var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+  return when.getDate() + " " + months[when.getMonth()] + " " + clock
+}
+
+function problemsLabel(count) {
+  return count > 0 ? "Problems (" + count + ")" : "Problems"
 }
 
 function sourceDescription(kind) {

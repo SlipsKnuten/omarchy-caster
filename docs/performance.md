@@ -78,7 +78,8 @@ Build the `dev` branch and start a window cast, then read the telemetry:
 ```sh
 git checkout dev
 cargo build --release --locked
-grep capture-stats ~/.local/state/caster/session.log | tail -20
+caster settings --debug-logging on
+grep -h capture-stats ~/.local/state/caster/logs/cast-*.log | tail -20
 ```
 
 Each line reports captured and written frames per second, frames replaced before

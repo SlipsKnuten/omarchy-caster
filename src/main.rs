@@ -2,8 +2,10 @@ mod audio;
 mod backends;
 mod capture;
 mod config;
+mod debug_log;
 mod discovery;
 mod display;
+mod problems;
 mod session;
 mod storage;
 mod supervisor;
@@ -35,6 +37,18 @@ enum Action {
     Status,
     Stop,
     Doctor,
+    /// Recent problems, newest first.
+    Problems {
+        /// Forget all recorded problems.
+        #[arg(long)]
+        clear: bool,
+    },
+    /// Show or change settings.
+    Settings {
+        /// Keep detailed logs of the last few casts for bug reports.
+        #[arg(long, value_parser = parse_switch)]
+        debug_logging: Option<bool>,
+    },
     Start {
         #[arg(long)]
         device: String,
@@ -77,6 +91,8 @@ impl Action {
             Self::Status => "status",
             Self::Stop => "stop",
             Self::Doctor => "doctor",
+            Self::Problems { .. } => "problems",
+            Self::Settings { .. } => "settings",
             Self::Start { .. } => "start",
             Self::Worker => "worker",
             Self::Recover => "recover",
@@ -98,8 +114,15 @@ fn status() -> Result<session::Status> {
             SessionState::Connecting | SessionState::Negotiating | SessionState::Streaming
         )
     {
+        // The worker died without reporting why.
         state.state = SessionState::Error;
-        state.detail = "Session ended unexpectedly; start again to recover".into();
+        state.problem = None;
+    }
+    if state.state == SessionState::Error && state.problem.is_none() {
+        // Unexplained, or written by a version that put raw errors here.
+        let problem = problems::Failure::Unexpected.problem();
+        state.detail = problem.title.clone();
+        state.problem = Some(problem);
     }
     Ok(state)
 }
@@ -117,6 +140,16 @@ fn run(action: Action) -> Result<Value> {
             Ok(json!(result))
         }
         Action::Status => Ok(json!(status()?)),
+        Action::Problems { clear } => {
+            if clear {
+                problems::clear()?;
+            }
+            Ok(json!(problems::history()?))
+        }
+        Action::Settings { debug_logging } => Ok(json!(match debug_logging {
+            Some(enabled) => config::set_debug_logging(enabled)?,
+            None => config::load()?.settings,
+        })),
         Action::Doctor => Ok(json!({
             "controller": "Rust",
             "capabilities": backends::report(),
@@ -125,6 +158,7 @@ fn run(action: Action) -> Result<Value> {
                 "config": storage::directory(storage::Directory::Config)?,
                 "runtime": storage::directory(storage::Directory::Runtime)?,
                 "state": storage::directory(storage::Directory::State)?,
+                "logs": debug_log::directory()?,
             }
         })),
         Action::Recover => {
@@ -225,6 +259,14 @@ fn run(action: Action) -> Result<Value> {
         }
     }
 }
+fn parse_switch(value: &str) -> Result<bool, String> {
+    match value {
+        "on" | "true" => Ok(true),
+        "off" | "false" => Ok(false),
+        _ => Err("expected on or off".into()),
+    }
+}
+
 fn human_output(command: &str, result: &Value) -> String {
     match command {
         "devices" => result
@@ -264,7 +306,25 @@ fn human_output(command: &str, result: &Value) -> String {
             result["state"].as_str().unwrap_or("unknown"),
             result["detail"].as_str().unwrap_or("")
         ),
-        "doctor" => serde_json::to_string_pretty(result).unwrap_or_else(|_| result.to_string()),
+        "doctor" | "settings" => {
+            serde_json::to_string_pretty(result).unwrap_or_else(|_| result.to_string())
+        }
+        "problems" => result
+            .as_array()
+            .filter(|rows| !rows.is_empty())
+            .map(|rows| {
+                rows.iter()
+                    .map(|row| {
+                        format!(
+                            "{} — {}",
+                            row["title"].as_str().unwrap_or(""),
+                            row["hint"].as_str().unwrap_or("")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_else(|| "No problems recorded".into()),
         _ => "Done".into(),
     }
 }
@@ -329,7 +389,9 @@ fn main() -> ExitCode {
                     ))
                     .unwrap()
                 );
-            } else {
+            } else if command != "worker" {
+                // The worker has already reported its failure as a problem,
+                // and its detail goes only to the opt-in debug log.
                 eprintln!("Caster: {error:#}");
             }
             ExitCode::FAILURE

@@ -16,6 +16,7 @@ Panel {
   property string sourceKind: "window"
   property bool audioEnabled: false
   property bool advancedOpen: false
+  property bool problemsOpen: false
   property string quality: "auto"
   property string bitrate: "auto"
   readonly property string installGuideUrl: "https://github.com/SlipsKnuten/omarchy-caster#install"
@@ -71,6 +72,9 @@ Panel {
   onOpenedChanged: if (opened) {
     caster.refresh()
     caster.refreshStatus()
+    caster.loadProblems()
+  } else {
+    problemsOpen = false
   }
 
   Service { id: caster }
@@ -212,17 +216,6 @@ Panel {
           }
         }
 
-        Text {
-          visible: caster.error !== "" || caster.session.state === "error"
-          width: parent.width
-          text: caster.error || caster.session.detail
-          textFormat: Text.PlainText
-          wrapMode: Text.WordWrap
-          color: root.urgent
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.body
-        }
-
         Column {
           visible: root.active
           width: parent.width
@@ -348,17 +341,25 @@ Panel {
             font.pixelSize: Style.font.body
           }
 
-          Repeater {
-            model: root.visibleSources
-            CastChoiceRow {
-              required property var modelData
-              width: parent.width
-              title: modelData.label
-              subtitle: root.sourceKind === "window" ? modelData.app : "Entire display"
-              leadingIcon: root.sourceKind === "window" ? "󰖲" : "󰍹"
-              selected: root.selectedSourceId === modelData.id
-              busy: caster.busy
-              onChosen: root.selectedSourceId = modelData.id
+          Column {
+            width: parent.width
+            spacing: root.sourceKind === "window" ? Style.spacing.xxs : Style.space(10)
+
+            Repeater {
+              model: root.visibleSources
+              CastChoiceRow {
+                required property var modelData
+                width: parent.width
+                title: modelData.label
+                trailing: root.sourceKind === "window" ? Model.workspaceLabel(modelData.workspace) : ""
+                subtitle: root.sourceKind === "window" ? "" : "Entire display"
+                compact: root.sourceKind === "window"
+                bordered: !compact
+                leadingIcon: root.sourceKind === "window" ? "󰖲" : "󰍹"
+                selected: root.selectedSourceId === modelData.id
+                busy: caster.busy
+                onChosen: root.selectedSourceId = modelData.id
+              }
             }
           }
 
@@ -403,6 +404,13 @@ Panel {
               foreground: root.foreground
               onChanged: function(value) { root.bitrate = value }
             }
+            Toggle {
+              width: parent.width
+              label: "Debug logging"
+              description: "Keep technical logs of the last 5 casts, for bug reports. Off by default."
+              checked: caster.debugLogging
+              onClicked: caster.setDebugLogging(!caster.debugLogging)
+            }
           }
 
           PanelSeparator {
@@ -421,6 +429,18 @@ Panel {
             onClicked: root.beginCast()
           }
 
+          // Feedback for the press that just failed; clears itself.
+          Text {
+            visible: caster.error !== ""
+            width: parent.width
+            text: "󰀦  " + caster.error
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+          }
+
           Row {
             width: parent.width
             spacing: Style.spacing.controlGap
@@ -434,23 +454,79 @@ Panel {
             }
             Button {
               width: (parent.width - parent.spacing) / 2
-              text: "Diagnostics"
-              iconText: "󰒓"
+              text: Model.problemsLabel(caster.problems.length)
+              iconText: root.problemsOpen ? "󰅃" : "󰅀"
               focusable: true
-              enabled: !caster.busy
-              onClicked: caster.runDoctor()
+              onClicked: root.problemsOpen = !root.problemsOpen
             }
           }
 
-          Text {
-            visible: caster.diagnostics !== ""
+          Column {
+            visible: root.problemsOpen
             width: parent.width
-            text: caster.diagnostics
-            textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.bodySmall
+            spacing: Style.space(10)
+
+            Text {
+              visible: caster.problems.length === 0
+              width: parent.width
+              text: "No problems with recent casts."
+              textFormat: Text.PlainText
+              horizontalAlignment: Text.AlignHCenter
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            Repeater {
+              model: caster.problems
+              Column {
+                required property var modelData
+                width: parent.width
+                spacing: Style.spacing.xxs
+
+                Row {
+                  width: parent.width
+                  spacing: Style.spacing.controlGap
+                  Text {
+                    id: problemTitle
+                    width: parent.width - problemWhen.width - parent.spacing
+                    text: modelData.title
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: root.foreground
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.body
+                  }
+                  Text {
+                    id: problemWhen
+                    anchors.baseline: problemTitle.baseline
+                    text: Model.problemTime(modelData.time, new Date())
+                    textFormat: Text.PlainText
+                    color: root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                  }
+                }
+                Text {
+                  width: parent.width
+                  text: modelData.hint
+                  textFormat: Text.PlainText
+                  wrapMode: Text.WordWrap
+                  color: root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                }
+              }
+            }
+
+            Button {
+              visible: caster.problems.length > 0
+              width: parent.width
+              text: "Clear problems"
+              iconText: "󰆴"
+              focusable: true
+              onClicked: caster.clearProblems()
+            }
           }
         }
       }

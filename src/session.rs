@@ -1,7 +1,9 @@
 //! Supervised process graph; bounded stop, source lifetime checks and audio restoration.
 use crate::{
     audio::{self, Mode},
-    capture, config, display, storage, transport,
+    capture, config, debug_log, display,
+    problems::Failure,
+    storage, transport,
 };
 use anyhow::{Context, Result};
 pub use caster_core::{Request, Status};
@@ -11,11 +13,11 @@ use caster_core::{
 };
 use serde::Deserialize;
 use std::{
-    fs::{File, OpenOptions},
-    io::{BufRead, BufReader, Write},
+    fs::File,
+    io::{BufRead, BufReader},
     os::{
         fd::AsRawFd,
-        unix::{fs::OpenOptionsExt, net::UnixStream, process::CommandExt},
+        unix::{net::UnixStream, process::CommandExt},
     },
     process::{Child, Stdio},
     sync::{
@@ -55,10 +57,18 @@ pub fn validate_audio(request: &Request) -> Result<()> {
     Ok(())
 }
 
-struct Processes(Vec<Child>);
+/// What a supervised child does, so its exit can be explained.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Audio,
+    Video,
+    Sender,
+}
+
+struct Processes(Vec<(Role, Child)>);
 impl Processes {
     fn stop(&mut self) {
-        for child in &mut self.0 {
+        for (_, child) in &mut self.0 {
             if matches!(child.try_wait(), Ok(None)) {
                 unsafe {
                     libc::kill(child.id() as i32, libc::SIGTERM);
@@ -66,7 +76,7 @@ impl Processes {
             }
         }
         let deadline = Instant::now() + Duration::from_secs(5);
-        for child in &mut self.0 {
+        for (_, child) in &mut self.0 {
             while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
                 thread::sleep(Duration::from_millis(20));
             }
@@ -92,8 +102,12 @@ pub fn worker() -> Result<()> {
         );
         libc::signal(libc::SIGINT, signal_stop as *const () as libc::sighandler_t);
     }
-    let spec: Request =
-        storage::read(&storage::directory(storage::Directory::Runtime)?.join("request.json"))?;
+    let spec: Request = match storage::directory(storage::Directory::Runtime)
+        .and_then(|dir| storage::read(&dir.join("request.json")))
+    {
+        Ok(spec) => spec,
+        Err(error) => return Err(fail_before_session(error)),
+    };
     let state = Arc::new(Mutex::new(Status {
         state: SessionState::Connecting,
         detail: "Starting native Cast".into(),
@@ -105,35 +119,81 @@ pub fn worker() -> Result<()> {
         ..Status::default()
     }));
     save(&state.lock().unwrap())?;
-    let result = run(&spec, state.clone());
-    let restoration = audio::recover().and(display::recover());
+    // A log that cannot be opened must not stop the cast; it is only for bugs.
+    let log = debug_log::open().unwrap_or(None);
+    let result = run(&spec, state.clone(), log.as_ref());
+    let restoration = audio::recover()
+        .and(display::recover())
+        .context(Failure::AudioNotRestored);
     let mut status = state.lock().unwrap();
-    if let Err(error) = restoration {
-        status.state = SessionState::Error;
-        status.detail = format!("Audio restoration needs attention: {error:#}");
-        save(&status)?;
-        return Err(error);
-    }
-    match result {
+    let outcome = match (result, restoration) {
+        // The cast's own failure explains more than the cleanup's.
+        (Err(error), _) | (Ok(()), Err(error)) => Err(error),
+        (Ok(()), Ok(())) => Ok(()),
+    };
+    match outcome {
         Ok(()) => {
             status.state = SessionState::Idle;
-            status.detail = "Stopped; audio routing restored".into();
+            status.detail = "Stopped".into();
+            status.problem = None;
             save(&status)?;
             Ok(())
         }
         Err(error) => {
+            debug_log::note(log.as_ref(), format_args!("session failed: {error:#}"));
+            let problem = Failure::of(&error).problem();
             status.state = SessionState::Error;
-            status.detail = format!("{error:#}");
+            status.detail = problem.title.clone();
+            status.problem = Some(problem.clone());
             save(&status)?;
+            crate::problems::report(&problem);
             Err(error)
         }
     }
 }
-fn run(spec: &Request, state: Arc<Mutex<Status>>) -> Result<()> {
+
+/// Report a failure that happened before any session state existed, so it
+/// is never silent: the worker prints nothing.
+fn fail_before_session(error: anyhow::Error) -> anyhow::Error {
+    let log = debug_log::open().unwrap_or(None);
+    debug_log::note(
+        log.as_ref(),
+        format_args!("worker failed to start: {error:#}"),
+    );
+    let problem = Failure::of(&error).problem();
+    let _ = save(&Status {
+        state: SessionState::Error,
+        detail: problem.title.clone(),
+        problem: Some(problem.clone()),
+        ..Status::default()
+    });
+    crate::problems::report(&problem);
+    error
+}
+
+/// Fail as `SourceClosed` only when the source is really gone; a failure to
+/// ask Hyprland is something else and stays unexplained.
+fn check_source(source: &capture::Source) -> Result<()> {
+    if capture::present(source)? {
+        Ok(())
+    } else {
+        Err(anyhow::anyhow!("source no longer listed").context(Failure::SourceClosed))
+    }
+}
+
+/// Where a child's output goes: the debug log when it is on, otherwise nowhere.
+fn output(log: Option<&File>) -> Result<Stdio> {
+    Ok(match log {
+        Some(file) => Stdio::from(file.try_clone()?),
+        None => Stdio::null(),
+    })
+}
+
+fn run(spec: &Request, state: Arc<Mutex<Status>>, log: Option<&File>) -> Result<()> {
     validate_audio(spec)?;
     audio::recover()?;
     display::recover()?;
-    capture::validate(&spec.source)?;
+    check_source(&spec.source)?;
     if spec.source.kind == capture::Kind::Screen {
         display::engage(&spec.source.name)?;
     }
@@ -157,39 +217,34 @@ fn run(spec: &Request, state: Arc<Mutex<Status>>) -> Result<()> {
     }
     let mut routing = match spec.audio {
         Mode::Off => None,
-        mode => Some(audio::AppAudio::new(
-            spec.source.clone(),
-            mode == Mode::System,
-        )?),
+        mode => Some(
+            audio::AppAudio::new(spec.source.clone(), mode == Mode::System)
+                .context(Failure::AudioFailed)?,
+        ),
     };
     let monitor = routing.as_ref().map(audio::AppAudio::monitor);
-    let log = OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .mode(0o600)
-        .open(storage::directory(storage::Directory::State)?.join("session.log"))?;
     let mut children = Processes(Vec::new());
     let mut audio_pipe = None;
     if let Some(monitor) = monitor {
         let mut child = audio::command(&monitor)?
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(log.try_clone()?)
+            .stderr(output(log)?)
             .spawn()
-            .context("Starting audio capture")?;
+            .context("Starting audio capture")
+            .context(Failure::AudioFailed)?;
         audio_pipe = child.stdout.take();
-        children.0.push(child);
+        children.0.push((Role::Audio, child));
     }
     let audio_fd = audio_pipe.as_ref().map(AsRawFd::as_raw_fd);
     let mut video = capture::command(&spec.source, quality)?
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(log.try_clone()?)
+        .stderr(output(log)?)
         .spawn()
         .context("Starting video capture")?;
     let video_pipe = video.stdout.take().context("No video pipe")?;
-    children.0.push(video);
+    children.0.push((Role::Video, video));
     let (event_read, event_write) =
         UnixStream::pair().context("Creating transport event channel")?;
     let event_fd = event_write.as_raw_fd();
@@ -206,52 +261,65 @@ fn run(spec: &Request, state: Arc<Mutex<Status>>) -> Result<()> {
             Ok(())
         });
     }
-    let mut sender = command
+    let sender = command
         .stdin(video_pipe)
-        .stdout(log.try_clone()?)
-        .stderr(Stdio::piped())
+        .stdout(output(log)?)
+        .stderr(output(log)?)
         .spawn()
         .context("Starting Open Screen sender")?;
-    let stderr = sender.stderr.take().context("Missing sender diagnostics")?;
-    children.0.push(sender);
+    children.0.push((Role::Sender, sender));
     drop(audio_pipe);
     drop(event_write);
-    let diagnostics = thread::spawn(move || copy_diagnostics(stderr, log));
     let observed = state.clone();
     let events = thread::spawn(move || observe_events(event_read, observed));
     let started = Instant::now();
     let loop_result = (|| -> Result<()> {
         while !STOP.load(Ordering::Relaxed) {
-            for child in &mut children.0 {
+            for (role, child) in &mut children.0 {
                 if let Some(exit) = child.try_wait()? {
-                    anyhow::bail!("Media process stopped ({exit}); see session.log");
+                    let failure = match role {
+                        Role::Audio => Failure::AudioFailed,
+                        // A window closing can kill the capture helper before
+                        // the next lifetime check notices.
+                        Role::Video if matches!(capture::present(&spec.source), Ok(false)) => {
+                            Failure::SourceClosed
+                        }
+                        Role::Video | Role::Sender => Failure::Unexpected,
+                    };
+                    return Err(
+                        anyhow::anyhow!("{role:?} process stopped ({exit})").context(failure)
+                    );
                 }
             }
-            capture::validate(&spec.source)?;
+            check_source(&spec.source)?;
             if let Some(routing) = routing.as_mut() {
                 let mut status = state.lock().unwrap();
-                status.audio_detail = routing.update()?;
+                status.audio_detail = routing.update().context(Failure::AudioFailed)?;
                 save(&status)?;
             }
-            anyhow::ensure!(
-                started.elapsed() < Duration::from_secs(30)
-                    || state.lock().unwrap().state == SessionState::Streaming,
-                "Receiver did not start streaming within 30 seconds"
-            );
+            if started.elapsed() >= Duration::from_secs(30)
+                && state.lock().unwrap().state != SessionState::Streaming
+            {
+                return Err(anyhow::anyhow!("no health event within 30 seconds")
+                    .context(Failure::ReceiverNeverStarted));
+            }
             thread::sleep(Duration::from_millis(500));
         }
         Ok(())
     })();
     children.stop();
-    let _ = diagnostics.join();
-    let event_result = events
+    let ended_by = events
         .join()
         .map_err(|_| anyhow::anyhow!("Transport event reader panicked"))?;
-    loop_result.and(event_result)
-}
-fn copy_diagnostics(stderr: std::process::ChildStderr, mut log: File) {
-    for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-        let _ = writeln!(log, "{line}");
+    match (loop_result, ended_by) {
+        // Stopped on request: whatever the receiver said while closing is moot.
+        (Ok(()), Ok(_)) => Ok(()),
+        // The receiver's side ended first; the other exits followed from it.
+        (Err(error), Ok(Some(failure))) => {
+            debug_log::note(log, format_args!("after transport end: {error:#}"));
+            Err(anyhow::Error::new(failure))
+        }
+        (Err(error), _) | (Ok(()), Err(error)) => Err(error),
     }
 }
 
@@ -275,7 +343,8 @@ enum TransportEvent {
         supports_scaling: bool,
     },
     Health {
-        video_latency_ms: f64,
+        /// Null when the receiver does not report playout (e.g. Google TV).
+        video_latency_ms: Option<f64>,
         audio_latency_ms: Option<f64>,
         video_fps: f64,
     },
@@ -284,7 +353,7 @@ enum TransportEvent {
     },
 }
 
-fn apply_event(status: &mut Status, envelope: EventEnvelope) -> Result<()> {
+fn apply_event(status: &mut Status, envelope: EventEnvelope) -> Result<Option<Failure>> {
     anyhow::ensure!(envelope.api == 1, "Unsupported transport event API");
     match envelope.event {
         TransportEvent::Connecting => {
@@ -325,9 +394,11 @@ fn apply_event(status: &mut Status, envelope: EventEnvelope) -> Result<()> {
             audio_latency_ms,
             video_fps,
         } => {
+            let valid_latency =
+                |latency: Option<f64>| latency.is_none_or(|ms| ms.is_finite() && ms >= 0.0);
             anyhow::ensure!(
-                video_latency_ms.is_finite()
-                    && video_latency_ms >= 0.0
+                valid_latency(video_latency_ms)
+                    && valid_latency(audio_latency_ms)
                     && video_fps.is_finite()
                     && video_fps > 0.0,
                 "Invalid transport health event"
@@ -338,29 +409,43 @@ fn apply_event(status: &mut Status, envelope: EventEnvelope) -> Result<()> {
             );
             status.state = SessionState::Streaming;
             status.detail = format!("{} · Native Cast", status.resolved_quality);
-            status.scheduled_playout = match audio_latency_ms {
-                Some(audio) if audio.is_finite() && audio >= 0.0 => format!(
-                    "video {video_latency_ms:.0} ms · audio {audio:.0} ms · {video_fps:.1} fps"
-                ),
-                _ => format!("video {video_latency_ms:.0} ms · {video_fps:.1} fps"),
+            status.scheduled_playout = match (video_latency_ms, audio_latency_ms) {
+                (Some(video), Some(audio)) => {
+                    format!("video {video:.0} ms · audio {audio:.0} ms · {video_fps:.1} fps")
+                }
+                (Some(video), None) => format!("video {video:.0} ms · {video_fps:.1} fps"),
+                (None, _) => format!("{video_fps:.1} fps"),
             };
         }
-        TransportEvent::Fatal { code } => {
-            status.state = SessionState::Error;
-            status.detail = format!("Cast transport failed ({code})");
-        }
+        // The worker decides the final state once every process has stopped;
+        // the sender only says why its side ended.
+        TransportEvent::Fatal { code } => return Ok(Some(transport_failure(&code))),
     }
-    Ok(())
+    Ok(None)
 }
 
-fn observe_events(stream: UnixStream, state: Arc<Mutex<Status>>) -> Result<()> {
+fn transport_failure(code: &str) -> Failure {
+    match code {
+        "receiver_stopped" => Failure::ReceiverEnded,
+        "connection_closed" | "socket" => Failure::ConnectionLost,
+        "socket_factory" => Failure::ReceiverUnreachable,
+        _ => Failure::Unexpected,
+    }
+}
+
+/// Apply transport events until the sender closes the channel, and return
+/// the first reason it gave for ending, if any.
+fn observe_events(stream: UnixStream, state: Arc<Mutex<Status>>) -> Result<Option<Failure>> {
+    let mut ended_by = None;
     for line in BufReader::new(stream).lines() {
         let envelope: EventEnvelope = serde_json::from_str(&line?)?;
         let mut status = state.lock().unwrap();
-        apply_event(&mut status, envelope)?;
+        if let Some(failure) = apply_event(&mut status, envelope)? {
+            ended_by.get_or_insert(failure);
+        }
         save(&status)?;
     }
-    Ok(())
+    Ok(ended_by)
 }
 
 #[cfg(test)]
@@ -385,6 +470,46 @@ mod tests {
         apply_event(&mut status, health).unwrap();
         assert_eq!(status.state, SessionState::Streaming);
         assert!(status.scheduled_playout.contains("410 ms"));
+    }
+
+    #[test]
+    fn health_without_receiver_latency_still_streams() {
+        let mut status = Status {
+            state: SessionState::Negotiating,
+            ..Status::default()
+        };
+        let event: EventEnvelope = serde_json::from_str(
+            r#"{"api":1,"event":"health","video_latency_ms":null,"audio_latency_ms":null,"video_fps":29.9}"#,
+        )
+        .unwrap();
+        apply_event(&mut status, event).unwrap();
+        assert_eq!(status.state, SessionState::Streaming);
+        assert_eq!(status.scheduled_playout, "29.9 fps");
+    }
+
+    #[test]
+    fn receiver_endings_are_explained() {
+        let mut status = Status {
+            state: SessionState::Streaming,
+            ..Status::default()
+        };
+        let event: EventEnvelope =
+            serde_json::from_str(r#"{"api":1,"event":"fatal","code":"receiver_stopped"}"#).unwrap();
+        assert_eq!(
+            apply_event(&mut status, event).unwrap(),
+            Some(Failure::ReceiverEnded)
+        );
+        // The worker, not the event, ends the session.
+        assert_eq!(status.state, SessionState::Streaming);
+        assert_eq!(
+            transport_failure("socket_factory"),
+            Failure::ReceiverUnreachable
+        );
+        assert_eq!(
+            transport_failure("connection_closed"),
+            Failure::ConnectionLost
+        );
+        assert_eq!(transport_failure("negotiation"), Failure::Unexpected);
     }
 
     #[test]
@@ -417,6 +542,7 @@ mod tests {
                 pid: 1,
                 identity: "1:2".into(),
                 app: "app".into(),
+                workspace: String::new(),
             },
             audio,
             quality: caster_core::QualityPreset::Auto,

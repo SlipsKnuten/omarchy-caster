@@ -106,6 +106,7 @@ mod tests {
                 pid: 42,
                 identity: "42:1".into(),
                 app: "fixture".into(),
+                workspace: String::new(),
             }])
         }
 

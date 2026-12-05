@@ -50,6 +50,10 @@ pub struct Source {
     pub pid: u32,
     pub identity: String,
     pub app: String,
+    /// Hyprland workspace name of a window (`"3"`, `"special:magic"`).
+    /// Display data only; empty for screens.
+    #[serde(default)]
+    pub workspace: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -218,6 +222,21 @@ impl SessionState {
     }
 }
 
+/// A failure explained for people: what happened and what they can do.
+///
+/// Technical detail never goes here; it belongs in the opt-in debug log.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Problem {
+    /// Stable machine-readable kind, e.g. `receiver_ended`.
+    pub code: String,
+    /// Short sentence, e.g. "The TV ended the cast".
+    pub title: String,
+    /// What to check or do next.
+    pub hint: String,
+    /// Unix time in seconds.
+    pub time: u64,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Status {
     pub state: SessionState,
@@ -238,6 +257,9 @@ pub struct Status {
     pub scheduled_playout: String,
     #[serde(default)]
     pub resolved_quality: String,
+    /// Why the last session failed, when `state` is `error`.
+    #[serde(default)]
+    pub problem: Option<Problem>,
 }
 
 impl Default for Status {
@@ -253,6 +275,7 @@ impl Default for Status {
             audio_detail: String::new(),
             scheduled_playout: String::new(),
             resolved_quality: String::new(),
+            problem: None,
         }
     }
 }

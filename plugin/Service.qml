@@ -10,8 +10,12 @@ Item {
   property var receivers: []
   property var sources: []
   property var session: ({ state: "idle", detail: "Ready" })
+  // A command that failed while the user was acting (e.g. pressing Cast).
+  // Shown briefly next to the control, then cleared.
   property string error: ""
-  property string diagnostics: ""
+  // Recent session failures, newest first: { code, title, hint, time }.
+  property var problems: []
+  property bool debugLogging: false
   property var preferences: ({})
   property bool preferencesLoaded: false
   // Setup state: the plugin is cloned by `omarchy plugin add`, but the `caster`
@@ -80,15 +84,46 @@ Item {
     if (installed && !doctorProcess.running) doctorProcess.running = true
   }
 
+  function loadProblems() {
+    if (!installed || problemsProcess.running) return
+    problemsProcess.command = [executable, "--json", "problems"]
+    problemsProcess.running = true
+  }
+
+  function clearProblems() {
+    if (!installed || problemsProcess.running) return
+    problemsProcess.command = [executable, "--json", "problems", "--clear"]
+    problemsProcess.running = true
+  }
+
+  function setDebugLogging(enabled) {
+    if (!installed || settingsProcess.running) return
+    settingsProcess.command = [executable, "--json", "settings",
+      "--debug-logging", enabled ? "on" : "off"]
+    settingsProcess.running = true
+  }
+
   function loadStatus(text) {
     try {
       var value = JSON.parse(String(text || ""))
-      if (value && value.state) session = value
+      if (value && value.state) {
+        // A session that just failed has added a problem to the history.
+        if (value.state === "error" && session.state !== "error") loadProblems()
+        session = value
+      }
     } catch (exception) {
       // Atomic writes normally prevent partial reads; retry once if the
       // compositor delivered a coalesced event at the rename boundary.
       statusRetry.restart()
     }
+  }
+
+  onErrorChanged: if (error !== "") errorTimeout.restart()
+
+  Timer {
+    id: errorTimeout
+    interval: 8000
+    onTriggered: service.error = ""
   }
 
   Component.onCompleted: {
@@ -179,9 +214,6 @@ Item {
       waitForEnd: true
       onStreamFinished: service.accept(text, function(value) {
         var unavailable = value.capabilities.backends.filter(function(backend) { return !backend.available })
-        service.diagnostics = unavailable.length === 0
-          ? "All compiled backends are available."
-          : unavailable.map(function(backend) { return backend.id + ": " + backend.detail }).join("\n")
         // Audio is optional (screen and video-only casts still work); every
         // other backend is required to start a session.
         service.setupIssues = unavailable
@@ -189,7 +221,24 @@ Item {
           .map(function(backend) { return backend.detail || backend.id })
         service.preferencesLoaded = true
         service.preferences = value.config.preferences || ({})
+        service.debugLogging = !!(value.config.settings && value.config.settings.debug_logging)
       })
+    }
+  }
+
+  Process {
+    id: problemsProcess
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: service.accept(text, function(value) { service.problems = value || [] })
+    }
+  }
+
+  Process {
+    id: settingsProcess
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: service.accept(text, function(value) { service.debugLogging = !!value.debug_logging })
     }
   }
 }

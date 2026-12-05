@@ -348,6 +348,7 @@ mod tests {
             pid: selected,
             identity: process_identity(selected).unwrap(),
             app: "ffplay".into(),
+            workspace: String::new(),
         };
         let mut routing = AppAudio::new(source, false).unwrap();
         assert_eq!(routing.update().unwrap(), "Application audio → TV");

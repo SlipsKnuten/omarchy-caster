@@ -41,12 +41,22 @@ pub struct DevelopmentOverrides {
     pub sender: Option<PathBuf>,
 }
 
+/// Settings that are not cast preferences. Everything here is off by default.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Settings {
+    /// Keep detailed logs of recent casts for bug reports. Opt-in.
+    #[serde(default)]
+    pub debug_logging: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Config {
     #[serde(default = "config_version")]
     pub version: u32,
     #[serde(default)]
     pub preferences: Preferences,
+    #[serde(default)]
+    pub settings: Settings,
     #[serde(default)]
     pub development: DevelopmentOverrides,
 }
@@ -56,6 +66,7 @@ impl Default for Config {
         Self {
             version: CONFIG_VERSION,
             preferences: Preferences::default(),
+            settings: Settings::default(),
             development: DevelopmentOverrides::default(),
         }
     }
@@ -156,9 +167,23 @@ pub fn remember(request: &caster_core::Request) -> Result<()> {
     save(&config)
 }
 
+pub fn set_debug_logging(enabled: bool) -> Result<Settings> {
+    let mut config = load()?;
+    config.settings.debug_logging = enabled;
+    save(&config)?;
+    Ok(config.settings)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_logging_is_off_unless_chosen() {
+        let config: Config = serde_json::from_str(r#"{"version":1,"preferences":{}}"#).unwrap();
+        assert!(!config.settings.debug_logging);
+        assert!(!Config::default().settings.debug_logging);
+    }
 
     #[test]
     fn defaults_do_not_persist_window_identity() {

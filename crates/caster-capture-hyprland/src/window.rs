@@ -303,7 +303,13 @@ impl WindowCapturer {
         })
     }
 
-    pub fn next_frame(&mut self) -> Result<Frame> {
+    /// Capture one frame.
+    ///
+    /// `Ok(None)` means Hyprland answered with `failed`. That happens both when
+    /// the window is gone and, transiently, when it was resized between the
+    /// buffer negotiation and the copy (e.g. while entering fullscreen), so the
+    /// caller decides how long a run of failures may last.
+    pub fn next_frame(&mut self) -> Result<Option<Frame>> {
         self.state.reset_frame();
         let qh = self.queue.handle();
         let frame = self
@@ -344,10 +350,11 @@ impl WindowCapturer {
         if let Some(error) = self.state.error.take() {
             bail!(error);
         }
-        anyhow::ensure!(
-            !self.state.failed && self.state.ready,
-            "Selected window is unavailable or sharing was revoked"
-        );
+        if self.state.failed {
+            trace("frame failed; window resized, closed or sharing revoked");
+            return Ok(None);
+        }
+        anyhow::ensure!(self.state.ready, "Capture ended without a frame");
         let mapping = self
             .state
             .mapping
@@ -357,7 +364,7 @@ impl WindowCapturer {
             .state
             .format
             .context("Capture returned no pixel format")?;
-        Ok(Frame {
+        Ok(Some(Frame {
             width: self.state.width,
             height: self.state.height,
             stride: self.state.stride,
@@ -365,7 +372,7 @@ impl WindowCapturer {
             y_invert: self.state.y_invert,
             timestamp_ns: self.state.timestamp_ns,
             data: mapping.as_ref().to_vec(),
-        })
+        }))
     }
 }
 
