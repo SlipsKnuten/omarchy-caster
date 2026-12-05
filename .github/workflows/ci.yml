@@ -10,12 +10,17 @@ permissions:
 jobs:
   rust:
     runs-on: ubuntu-latest
+    # Arch Linux, like Omarchy: Caster links the system FFmpeg and Wayland
+    # client libraries, so the build must see the versions users have.
+    container: archlinux:latest
     steps:
+      - name: Install build dependencies
+        run: >-
+          pacman -Syu --noconfirm --needed
+          base-devel git pkgconf clang wayland ffmpeg rust qt6-declarative
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: QML model tests
+        run: QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input plugin/tests/tst_Model.qml

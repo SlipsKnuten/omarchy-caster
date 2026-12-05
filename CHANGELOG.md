@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.1 — 2026-12-05
+
+### Fixed
+
+- Caster failed to build from a clean checkout against FFmpeg 9.1 (Arch's
+  current FFmpeg): its CUDA header uses types the old `ffmpeg-sys-next`
+  bindings did not know. Updated to `ffmpeg-next` 9.1 / `ffmpeg-sys-next`
+  9.1.1. Existing builds were unaffected until their build cache was cleared.
+- CI now builds and tests in an Arch Linux container with the system FFmpeg
+  and Wayland libraries, and runs the QML model tests.
+
 ## 0.2.0 — 2026-12-05
 
 Rebuild the sender: `native/openscreen-live-input.patch` changed.
