@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 CursorSurface {
@@ -19,7 +20,7 @@ CursorSurface {
 
   current: selected
   bordered: true
-  foreground: Color.popups.text
+  foreground: Commons.Color.popups.text
   implicitHeight: Math.max(Style.space(compact ? 28 : 48), labels.implicitHeight + (compact ? Style.spacing.xxs * 3 : Style.spacing.rowPaddingX * 2))
 
   Row {
@@ -36,7 +37,7 @@ CursorSurface {
       horizontalAlignment: Text.AlignHCenter
       text: root.leadingIcon
       textFormat: Text.PlainText
-      color: root.selected ? Color.accent : root.foreground
+      color: root.selected ? Commons.Color.accent : root.foreground
       font.family: Style.font.family
       font.pixelSize: Style.font.icon
     }
@@ -76,7 +77,7 @@ CursorSurface {
       anchors.verticalCenter: parent.verticalCenter
       text: root.trailing
       textFormat: Text.PlainText
-      color: root.selected ? Color.accent : Qt.darker(root.foreground, 1.45)
+      color: root.selected ? Commons.Color.accent : Qt.darker(root.foreground, 1.45)
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
     }
@@ -87,7 +88,7 @@ CursorSurface {
       anchors.verticalCenter: parent.verticalCenter
       text: root.busy ? "󰑓" : (root.selected ? "󰄬" : "")
       textFormat: Text.PlainText
-      color: root.selected ? Color.accent : root.foreground
+      color: root.selected ? Commons.Color.accent : root.foreground
       font.family: Style.font.family
       font.pixelSize: Style.font.body
     }

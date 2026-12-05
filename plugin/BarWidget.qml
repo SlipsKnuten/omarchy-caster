@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls as QQC
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
@@ -25,8 +26,8 @@ Panel {
   readonly property var visibleSources: Model.byKind(caster.sources, sourceKind)
   readonly property var selectedReceiver: Model.findById(caster.receivers, selectedReceiverId)
   readonly property var selectedSource: Model.findById(caster.sources, selectedSourceId)
-  readonly property color foreground: bar ? bar.foreground : Color.popups.text
-  readonly property color urgent: bar ? bar.urgent : Color.urgent
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.popups.text
+  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property color dim: Qt.darker(foreground, 1.5)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
@@ -142,7 +143,7 @@ Panel {
             Text {
               text: root.active ? "󰄙" : "󰄘"
               textFormat: Text.PlainText
-              color: root.active ? Color.accent : root.foreground
+              color: root.active ? Commons.Color.accent : root.foreground
               font.family: root.fontFamily
               font.pixelSize: Style.font.display
             }
