@@ -56,7 +56,11 @@ arrival-time stamping.
 - Audio owns application matching, private routing, direct Pulse capture, NUT
   framing, and restoration.
 - Transport owns receiver discovery, negotiation, Cast-specific profiles, and
-  sender events.
+  sender events. The receiver list remembers TVs seen in the last 10 minutes
+  (Wi-Fi multicast loses answers), but a cast never uses a remembered
+  address: the worker first waits up to 8 s for a fresh mDNS answer with the
+  selected Cast device id and casts to that address, or fails as "Couldn't
+  reach the TV".
 - Supervision owns systemd interaction and process-tree cleanup.
 - QML owns presentation only and consumes the versioned JSON API.
 

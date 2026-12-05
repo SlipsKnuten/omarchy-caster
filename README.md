@@ -43,7 +43,8 @@ See [Known limitations](#known-limitations) before relying on it.
   [docs/performance.md](docs/performance.md).
 - **Screen casts have a looser A/V offset** because `wf-recorder` does not carry
   capture timestamps yet.
-- **Receiver discovery can come back empty on the first scan.** Scan again.
+- **The first scan after login can take a few seconds** to find a TV; later
+  scans remember TVs seen in the last 10 minutes.
 - Verified on one machine and two receivers; other hardware is untested.
 
 ## Requirements

@@ -1,8 +1,8 @@
 //! Google Cast discovery, independent of UI and capture backend.
 use crate::storage::{self, Directory};
-use anyhow::Result;
+use anyhow::{Context, Result};
 pub use caster_core::Receiver;
-use mdns_sd::{ServiceDaemon, ServiceEvent};
+use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -64,6 +64,68 @@ pub fn receivers() -> Result<Vec<Receiver>> {
     Ok(remembered.into_iter().map(|seen| seen.receiver).collect())
 }
 
+/// How long [`confirm`] waits for the selected receiver to answer. A
+/// receiver that is on usually answers within a second; the rest covers
+/// lost multicast packets and mdns-sd's repeated queries.
+const CONFIRM_WINDOW: Duration = Duration::from_secs(8);
+
+/// The selected receiver as it answers on the network now.
+///
+/// The list the user picked from may be up to [`MEMORY`] old, and an address
+/// can since have been given to another device. Casting only goes to an
+/// address that a fresh mDNS answer carrying the same Cast device id
+/// (`id` TXT record) just announced; otherwise the cast does not start.
+pub fn confirm(selected: &Receiver) -> Result<Receiver> {
+    let daemon = ServiceDaemon::new()?;
+    let events = daemon.browse(CAST_SERVICE)?;
+    let end = Instant::now() + CONFIRM_WINDOW;
+    let mut answer = None;
+    while answer.is_none() && Instant::now() < end {
+        match events.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            Ok(ServiceEvent::ServiceResolved(info)) => {
+                answer = sighting(&info, 0)
+                    .map(|seen| seen.receiver)
+                    .filter(|receiver| receiver.id == selected.id);
+            }
+            Err(_) => break,
+            _ => {}
+        }
+    }
+    let _ = daemon.stop_browse(CAST_SERVICE);
+    let _ = daemon.shutdown();
+    answer.with_context(|| format!("Receiver {} did not answer", selected.id))
+}
+
+/// A resolved Cast service as a receiver, if it has an id and an IPv4
+/// address.
+fn sighting(info: &ServiceInfo, now: u64) -> Option<Seen> {
+    // Prefer IPv4 on the LAN; scoped IPv6 needs interface-aware endpoints.
+    let host = info
+        .get_addresses()
+        .iter()
+        .filter(|a| a.is_ipv4())
+        .min()
+        .map(ToString::to_string)?;
+    let id = info.get_property_val_str("id")?;
+    Some(Seen {
+        receiver: Receiver {
+            id: id.to_owned(),
+            name: info
+                .get_property_val_str("fn")
+                .unwrap_or(info.get_fullname())
+                .to_owned(),
+            host,
+            port: info.get_port(),
+            model: info
+                .get_property_val_str("md")
+                .unwrap_or("Unknown")
+                .to_owned(),
+        },
+        instance: info.get_fullname().to_owned(),
+        seen: now,
+    })
+}
+
 /// Combine a scan with what earlier scans saw: fresh sightings replace old
 /// ones, goodbyes and expired entries drop out.
 fn merge(previous: Vec<Seen>, scan: Scan, now: u64) -> Vec<Seen> {
@@ -90,36 +152,9 @@ fn scan(now: u64) -> Result<Scan> {
     while Instant::now() < end {
         match events.recv_timeout(end.saturating_duration_since(Instant::now())) {
             Ok(ServiceEvent::ServiceResolved(info)) => {
-                // Prefer IPv4 on the LAN; scoped IPv6 needs interface-aware endpoints.
-                let host = info
-                    .get_addresses()
-                    .iter()
-                    .filter(|a| a.is_ipv4())
-                    .min()
-                    .map(ToString::to_string);
-                if let (Some(host), Some(id)) = (host, info.get_property_val_str("id")) {
-                    gone.remove(info.get_fullname());
-                    let receiver = Receiver {
-                        id: id.to_owned(),
-                        name: info
-                            .get_property_val_str("fn")
-                            .unwrap_or(info.get_fullname())
-                            .to_owned(),
-                        host,
-                        port: info.get_port(),
-                        model: info
-                            .get_property_val_str("md")
-                            .unwrap_or("Unknown")
-                            .to_owned(),
-                    };
-                    found.insert(
-                        id.to_owned(),
-                        Seen {
-                            receiver,
-                            instance: info.get_fullname().to_owned(),
-                            seen: now,
-                        },
-                    );
+                if let Some(seen) = sighting(&info, now) {
+                    gone.remove(&seen.instance);
+                    found.insert(seen.receiver.id.clone(), seen);
                 }
             }
             Ok(ServiceEvent::ServiceRemoved(_, instance)) => {
@@ -141,6 +176,34 @@ fn scan(now: u64) -> Result<Scan> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cast_service(id: Option<&str>, addresses: &str) -> ServiceInfo {
+        let mut txt = vec![("fn", "Family room TV"), ("md", "Chromecast")];
+        if let Some(id) = id {
+            txt.push(("id", id));
+        }
+        ServiceInfo::new(
+            CAST_SERVICE,
+            "tv-1",
+            "tv-1.local.",
+            addresses,
+            8009,
+            &txt[..],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_sighting_carries_the_cast_id_and_an_ipv4_address() {
+        let seen = sighting(&cast_service(Some("abc"), "fe80::1,192.168.1.20"), 7).unwrap();
+        assert_eq!(seen.receiver.id, "abc");
+        assert_eq!(seen.receiver.host, "192.168.1.20");
+        assert_eq!(seen.receiver.port, 8009);
+        assert_eq!(seen.seen, 7);
+        // Without the id there is nothing to confirm the receiver against.
+        assert!(sighting(&cast_service(None, "192.168.1.20"), 7).is_none());
+        assert!(sighting(&cast_service(Some("abc"), "fe80::1"), 7).is_none());
+    }
 
     fn seen(id: &str, name: &str, at: u64) -> Seen {
         Seen {

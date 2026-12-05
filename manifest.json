@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "slipsknuten.caster",
   "name": "Caster",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "author": "SlipsKnuten",
   "license": "GPL-3.0-only",
   "description": "Native low-latency Google Cast mirroring for Omarchy",

@@ -1,7 +1,7 @@
 //! Supervised process graph; bounded stop, source lifetime checks and audio restoration.
 use crate::{
     audio::{self, Mode},
-    capture, config, debug_log, display,
+    capture, config, debug_log, discovery, display,
     problems::Failure,
     storage, transport,
 };
@@ -194,12 +194,14 @@ fn run(spec: &Request, state: Arc<Mutex<Status>>, log: Option<&File>) -> Result<
     audio::recover()?;
     display::recover()?;
     check_source(&spec.source)?;
+    // Before anything is captured: the address the user picked may be stale.
+    let receiver = discovery::confirm(&spec.receiver).context(Failure::ReceiverUnreachable)?;
     if spec.source.kind == capture::Kind::Screen {
         display::engage(&spec.source.name)?;
     }
     let bins = config::binaries()?;
     let (profile, quality) =
-        caster_core::receiver_profiles::resolve_quality(&spec.receiver, spec.quality, spec.bitrate);
+        caster_core::receiver_profiles::resolve_quality(&receiver, spec.quality, spec.bitrate);
     transport::OpenScreenTransport
         .validate_quality(quality)
         .map_err(|error| anyhow::anyhow!(error.message))?;
@@ -248,8 +250,7 @@ fn run(spec: &Request, state: Arc<Mutex<Status>>, log: Option<&File>) -> Result<
     let (event_read, event_write) =
         UnixStream::pair().context("Creating transport event channel")?;
     let event_fd = event_write.as_raw_fd();
-    let mut command =
-        transport::command(&bins.sender, &spec.receiver, quality, audio_fd, event_fd)?;
+    let mut command = transport::command(&bins.sender, &receiver, quality, audio_fd, event_fd)?;
     // Only the sender inherits these pipes; no global CLOEXEC changes.
     unsafe {
         command.pre_exec(move || {

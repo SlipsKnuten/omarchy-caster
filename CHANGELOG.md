@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.2 — 2026-12-05
+
+### Fixed
+
+- A cast could go to the wrong device. Receivers stay listed for 10 minutes,
+  and casting used the listed address; if that address had since been given
+  to another Cast device, it received the video and audio. Caster now
+  re-finds the selected TV by its Cast device id on the network before each
+  cast and uses the address it answers from, or reports "Couldn't reach the
+  TV". (Reported in marketplace review.)
+- The panel works with Qt 6.12 (Omarchy 4.5+): colors use `Commons.Color`,
+  which Qt's new `Color` type no longer shadows.
+
 ## 0.2.1 — 2026-12-05
 
 ### Fixed
