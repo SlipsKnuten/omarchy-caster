@@ -1,6 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-05
+
+Rebuild the sender: `native/openscreen-live-input.patch` changed.
+
+### Fixed
+
+- Casts no longer stop when the cast window goes fullscreen or is resized.
+- Casts to Google TV no longer stop after 30 seconds. The TV never reports
+  playback latency, and Caster waited for it.
+- A scan that missed the TV no longer empties the receiver list. Receivers
+  seen in the last 10 minutes stay listed.
+- The sender patch now includes the BT.709 color tagging.
+
+### Changed
+
+- Applications are named by what they are ("Terminal", "Markdown Writer")
+  with their workspace, never by window class or title. Screens are named
+  "Laptop screen" or by monitor model, numbered when there are several. Both
+  lists use compact one-line rows.
+- Failures are explained in plain language: one desktop notification, and a
+  history under **Problems** in the panel (`caster problems`). The panel no
+  longer shows raw errors.
+- Technical logs are off by default. Turn on **Debug logging** under Advanced
+  settings (or `caster settings --debug-logging on`) for bug reports. Logs go
+  to `~/.local/state/caster/logs/`, keeping the last five casts.
+
+## Unreleased (before 0.2.0)
 
 - Preserved the hardware-tested native Cast prototype as the local Git
   baseline.

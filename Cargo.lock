@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "omarchy-caster-audio-pulse"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "ffmpeg-next",
@@ -428,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "omarchy-caster-capture-hyprland"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bitflags",
@@ -444,7 +444,7 @@ dependencies = [
 
 [[package]]
 name = "omarchy-caster-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "omarchy-caster-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
